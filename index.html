@@ -16,9 +16,10 @@ DATEIAUFBAU (von oben nach unten)
   2. <style>: gesamtes CSS, in nummerierten Abschnitten.
   3. <script>:
        a) Score-Modul          (Highscores in localStorage, mit Fallback auf den Arbeitsspeicher)
-       b) Hilfsfunktionen      (h = Element bauen, Farbfunktionen, gameBar, slider)
+       b) Hilfsfunktionen      (h/svgEl = Elemente bauen, Farbfunktionen, gameBar, slider,
+                                roundPanel und finalBoard für Rundenspiele)
        c) Spiel-Registry       (GAMES-Array; jedes Spiel ist EIN Objekt, siehe unten)
-       d) Die Spiele           (6 Stück, jeweils ein GAMES.push(...) mit eigener Beschreibung)
+       d) Die Spiele           (8 Stück, jeweils ein GAMES.push(...) mit eigener Beschreibung)
        e) Router               (Startseite, Hash-Routing, Fehleranzeige)
 
 SPIELE (Registry-ID = URL-Hash, z. B. index.html#stroop)
@@ -27,9 +28,11 @@ SPIELE (Registry-ID = URL-Hash, z. B. index.html#stroop)
                                                                          60 % Farbton, 20 % Sättigung, 20 % Helligkeit.
   block-sequence   block-sequence-2 ... block-sequence-6      höher      Blockfolge nachtippen (Raster 2x2 bis 6x6), Score = Länge der Folge.
   reaction         reaction-ms                                NIEDRIGER  5 Reaktionen, Bestwert = Durchschnitt in Millisekunden.
-  estimate         estimate                                   höher      5 Schätzaufgaben (Winkel, Kreisanteil, Länge), Score 0..500.
+  estimate         estimate                                   höher      5 Aufgaben (Winkel, Kreisanteil, Länge schätzen; Winkel bauen), Score 0..500.
   stroop           stroop-4, stroop-6, stroop-8               höher      Schriftfarbe statt Wort antippen, 30 s, 4/6/8 Farben.
   mastermind       mastermind                                 höher      Farbcode knacken, Score = 110 - 10 * Versuche (100 bis 10).
+  count-dots       count-dots                                 höher      5 Runden: 20-100 Punkte 4 s sehen, Anzahl per Bildschirmtasten schätzen, Score 0..500.
+  ball-parabola    ball-parabola                              höher      5 Runden: Ball fliegt eine Parabel und verschwindet nach 3/5, Landestelle antippen, Score 0..500.
   Alte, nicht mehr verwendete Speicher-Schlüssel (block-sequence, reaction, stroop) werden ignoriert.
 
 ARCHITEKTUR-KERN: SPIEL-REGISTRY
@@ -47,7 +50,9 @@ HIGHSCORES
 
 KONVENTIONEN
   - Zahlen werden als ganze Zahlen angezeigt. Einheiten nur dort, wo ausdrücklich gewünscht:
-    Reaktionstest (Millisekunden, "ms") und Punkteanzeigen der Form "76/100".
+    Reaktionstest (Millisekunden, "ms"), Winkel (Gradzeichen), Abweichung im Ballflug ("%") und Punkteanzeigen
+    der Form "76/100". "Rundenspiele" (Schätzspiel, Punkte zählen, Ballflug) haben je 5 Runden mit 0-100 Punkten,
+    Summe 0-500, und nutzen dieselben Bausteine roundPanel() (Ergebnis pro Runde) und finalBoard() (Gesamtergebnis).
   - Design: warmes Fast-Schwarz, EINE Akzentfarbe (Ocker), Instrument Serif für Titel, IBM Plex Mono für Zahlen
     und Bedienelemente. Keine Emojis, keine Verläufe als Dekoration, keine Glas- oder Schatteneffekte.
   - Alle Farben und Maße kommen aus den CSS-Variablen in :root (siehe CSS-Abschnitt 1).
@@ -55,8 +60,8 @@ KONVENTIONEN
     der Hover-Zustand "kleben" (sichtbar als heller Rand oder invertierter Button).
   - Touch-Flächen sind mindestens 44 px groß. Slider nutzen Pointer Events und touch-action:none.
   - Höhen mit dvh, Safe Areas über env(safe-area-inset-*) am :root.
-  - Gemeinsame Bausteine: Klassen .btn .chip .num .card .field .layer .corner .tag .actions .msg .sl .lvl,
-    Funktionen h(), gameBar(), slider().
+  - Gemeinsame Bausteine: Klassen .btn .chip .num .card .field .layer .corner .tag .actions .msg .sl .lvl
+    .rpanel .stats .total .tiles, Funktionen h(), svgEl(), gameBar(), slider(), roundPanel(), finalBoard().
   - Jedes Spiel räumt in destroy() Timer und Listener auf (der Router ruft es beim Verlassen auf).
 
 TESTEN (ohne Build): Datei im Browser öffnen. Direkt ins Spiel: Datei.html#estimate usw.
@@ -77,8 +82,9 @@ TESTEN (ohne Build): Datei im Browser öffnen. Direkt ins Spiel: Datei.html#esti
 <style>
 /* =====================================================================================
    CSS-ÜBERSICHT: 1 Grundlagen | 2 Bausteine | 3 Startseite | 4 Spielgerüst | 5 Slider + Color Picker
-   6 Levelauswahl | 7 Blockfolge | 8 Allgemeine Responsive-Regeln | 9 Reaktionstest | 10 Schätzspiel
-   11 Stroop-Test | 12 Mastermind | 13 Kopfzeile auf schmalen Geräten | 14 Reduzierte Bewegung
+   6 Levelauswahl | 7 Blockfolge | 8 Allgemeine Responsive-Regeln | 9 Reaktionstest | 10 Rundenspiele gemeinsam
+   11 Schätzspiel | 12 Stroop-Test | 13 Mastermind | 14 Punkte zählen | 15 Ballflug
+   16 Kopfzeile auf schmalen Geräten | 17 Reduzierte Bewegung
    Wichtig: Die Reihenfolge ist relevant (spätere Regeln überschreiben frühere gleicher Spezifität).
    ===================================================================================== */
 
@@ -158,6 +164,7 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
 .field .layer{position:absolute;inset:0}
 .field .corner{position:absolute;top:var(--pad);right:calc(var(--pad) + 4px);font-size:clamp(48px,9vw,120px);transition:color .2s}
 .field .tag{position:absolute;bottom:var(--pad)}
+.field .tag.top{top:var(--pad);bottom:auto;left:var(--pad)}       /* Variante: Chip oben links (Aufgabentext) */
 .field .actions{position:absolute;right:var(--pad);bottom:var(--pad);display:flex;gap:12px;align-items:center}
 .field .note{color:var(--accent);animation:enter .4s var(--ease)}   /* Hinweis "Neuer Bestwert" */
 .field .actions .btn{background:var(--bg);border-color:var(--bg);color:var(--ink)}
@@ -169,9 +176,14 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
 .msg .main.num{font-size:clamp(64px,14vw,160px)}
 .msg .main small{font-size:.28em;font-weight:500;opacity:.7;margin-left:.25em}   /* Einheit hinter großer Zahl */
 .msg .sub{font-size:15px;opacity:.85}
-/* Color-Picker-Ergebnis: Originalfarbe links, eigene Farbe wird von rechts aufgedeckt */
-.compare .mine{clip-path:inset(0 0 0 100%);transition:clip-path .9s var(--ease) .15s}
-.compare.go .mine{clip-path:inset(0 0 0 50%)}
+/* Color-Picker-Ergebnis: Die eigene Farbe bleibt stehen, die Originalfarbe (.orig) fährt von rechts herein
+   (am Ende links = deine Farbe, rechts = Original). Unten je ein Infokasten (.info) mit Name und HSL-Werten. */
+.compare .orig{clip-path:inset(0 0 0 100%);transition:clip-path .9s var(--ease) .15s}
+.compare.go .orig{clip-path:inset(0 0 0 50%)}
+.compare .info{position:absolute;bottom:var(--pad);display:flex;flex-direction:column;gap:8px;padding:10px 14px;border-radius:18px;background:var(--bg);color:var(--ink);line-height:1}
+.compare .info b{font:500 14px var(--mono)}
+.compare .vals{display:flex;gap:8px;font:500 13px var(--mono);color:var(--dim)}
+.compare .actions{bottom:calc(var(--pad) + 76px)}                 /* Buttons über den Infokästen */
 
 /* ---------- 6. Levelauswahl (Blockfolge und Stroop-Test) ---------- */
 .levels{flex:1;min-height:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:var(--gap);align-content:center;overflow:auto}
@@ -232,7 +244,34 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
 .react .tag{left:var(--pad);pointer-events:none}
 .react .actions{z-index:2}
 
-/* ---------- 10. Schätzspiel ---------- */
+/* ---------- 10. Rundenspiele gemeinsam (Schätzspiel, Punkte zählen, Ballflug) ---------- */
+/* Ergebnisleiste einer Runde (.rpanel): große Werte (.stat) und Weiter-Button am unteren Rand des Feldes.
+   Klasse "res" am .field = Ergebnisansicht (große Zahl oben rechts wird ausgeblendet). */
+.res .corner{display:none}
+.rpanel{position:absolute;left:var(--pad);right:var(--pad);bottom:var(--pad);z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;padding:14px 16px 14px 24px;border-radius:26px;background:var(--bg);box-shadow:0 0 0 2px var(--line);animation:enter .35s var(--ease)}
+.stats{display:flex;align-items:flex-end;gap:clamp(18px,4vw,48px)}
+.stat .k{font-size:12px;color:var(--dim);margin-bottom:8px}
+.stat .v{font-size:clamp(28px,4.6vw,44px)}
+.stat.hero .v{color:var(--accent)}
+.v small,.tv small,.total small{font-size:.4em;font-weight:500;color:var(--dim);margin-left:.12em}
+.rpanel .btn{margin-left:auto}
+/* Gesamtergebnis (.final): Summe groß (.total), darunter eine Kachel (.tile) pro Runde mit Fortschrittsbalken (.meter) */
+.final-box{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:clamp(10px,2.4vh,26px);padding:var(--pad) var(--pad) calc(var(--pad) + 76px);pointer-events:none}
+.final-label{color:var(--dim);font-size:14px}
+.total{font-size:clamp(64px,13vw,150px);color:var(--accent)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:10px}
+.tile{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 12px 12px;border-radius:18px;background:var(--bg)}
+.tn{font-size:12px;color:var(--dim);white-space:nowrap}
+.tv{font-size:clamp(18px,3.2vw,28px)}
+.meter{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.meter i{display:block;width:0;height:100%;border-radius:2px;background:var(--accent);transition:width .8s var(--ease)}
+@media (max-height:480px){
+  .rpanel{padding:8px 12px 8px 18px;border-radius:22px}
+  .stat .k{margin-bottom:4px}.stat .v{font-size:26px}
+  .total{font-size:56px}.final-box{gap:8px;padding-bottom:calc(var(--pad) + 62px)}
+}
+
+/* ---------- 11. Schätzspiel ---------- */
 .est .fig{display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;padding:clamp(72px,12vw,120px) var(--pad)}
 .est svg{width:100%;height:100%;overflow:visible}
 .est .ray,.est .ln{stroke:var(--ink);stroke-width:1.5;stroke-linecap:round;fill:none}
@@ -243,38 +282,22 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
 .est .rim{fill:none;stroke:var(--line);stroke-width:.8}
 .est .svgtxt{fill:var(--dim);font:500 5px var(--mono)}
 .est .tag{position:absolute;max-width:58%;white-space:normal;line-height:1.3;border-radius:20px}
-.est .tag.top{top:var(--pad);bottom:auto;left:var(--pad)}       /* Aufgabentext oben links */
 .est .tags{position:absolute;left:var(--pad);bottom:var(--pad);display:flex;flex-wrap:wrap;gap:8px;max-width:calc(100% - 190px)}
-/* Ergebnis einer Runde: große Werte in einer Leiste (.rpanel) am unteren Rand */
-.est.res .corner{display:none}
+/* Aufgabe "Winkel bauen": fester Stab, beweglicher Stab mit Griff, Kreisausschnitt zeigt den Winkel (im Uhrzeigersinn) */
+.est.build .fig{touch-action:none;cursor:grab}
+.est .ray.mov{stroke:var(--accent);stroke-width:2.2}
+.est .handle{fill:var(--accent)}
+.est .sector{fill:var(--accent);fill-opacity:.18;stroke:none}
+.est .arc{fill:none;stroke:var(--accent);stroke-width:1.2}
+.est .tgt{stroke:var(--accent);stroke-width:1.2;stroke-dasharray:2 2;stroke-linecap:round;fill:none}   /* Zielstab nach dem Abschicken */
 .est.res .fig{padding-bottom:calc(var(--pad) + 124px)}
-.est .rpanel{position:absolute;left:var(--pad);right:var(--pad);bottom:var(--pad);z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 20px;padding:14px 16px 14px 24px;border-radius:26px;background:var(--bg);box-shadow:0 0 0 2px var(--line);animation:enter .35s var(--ease)}
-.est .stats{display:flex;align-items:flex-end;gap:clamp(18px,4vw,48px)}
-.est .stat .k{font-size:12px;color:var(--dim);margin-bottom:8px}
-.est .stat .v{font-size:clamp(28px,4.6vw,44px)}
-.est .stat.hero .v{color:var(--accent)}
-.est .v small,.est .tv small,.est .total small{font-size:.4em;font-weight:500;color:var(--dim);margin-left:.12em}
-.est .rpanel .btn{margin-left:auto}
-/* Endergebnis: Summe groß (.total), darunter eine Kachel (.tile) pro Runde mit Fortschrittsbalken (.meter) */
-.est .final-box{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:clamp(10px,2.4vh,26px);padding:var(--pad) var(--pad) calc(var(--pad) + 76px);pointer-events:none}
-.est .final-label{color:var(--dim);font-size:14px}
-.est .total{font-size:clamp(64px,13vw,150px);color:var(--accent)}
-.est .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:10px}
-.est .tile{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 12px 12px;border-radius:18px;background:var(--bg)}
-.est .tn{font-size:12px;color:var(--dim);white-space:nowrap}
-.est .tv{font-size:clamp(18px,3.2vw,28px)}
-.est .meter{height:4px;border-radius:2px;background:var(--line);overflow:hidden}
-.est .meter i{display:block;width:0;height:100%;border-radius:2px;background:var(--accent);transition:width .8s var(--ease)}
 @media (max-height:480px){
   .est .fig{padding:56px var(--pad) 64px}.est .tag.top{max-width:50%}
   .est.res .fig{padding-bottom:calc(var(--pad) + 84px)}
-  .est .rpanel{padding:8px 12px 8px 18px;border-radius:22px}
-  .est .stat .k{margin-bottom:4px}.est .stat .v{font-size:26px}
-  .est .total{font-size:56px}.est .final-box{gap:8px;padding-bottom:calc(var(--pad) + 62px)}
 }
 @media (orientation:portrait){.est.res .fig{padding-bottom:calc(var(--pad) + 170px)}}
 
-/* ---------- 11. Stroop-Test ---------- */
+/* ---------- 12. Stroop-Test ---------- */
 /* Klassen am .field: idle | play | done (Phase), r1/r2 (Zeilen der Antwortbuttons), big (mehr als 4 Farben),
    ok/bad (kurzes Aufleuchten nach einer Antwort). Variablen: --btnh Buttonhöhe, --rows Zeilenzahl, --cols Spalten. */
 .stroop{--btnh:76px;--rows:1}
@@ -296,7 +319,7 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
   .stroop .stim{font-size:80px}
 }
 
-/* ---------- 12. Mastermind ---------- */
+/* ---------- 13. Mastermind ---------- */
 /* --u = Höhe einer Verlaufszeile. Alle Größen des Bretts leiten sich daraus ab. Das Brett hat 11 Zeilen
    (1 Code-Zeile + 10 Versuche), die Formel berücksichtigt Kopfzeile und Ränder, damit nichts scrollt. */
 .mm{--u:clamp(22px,calc((100dvh - 156px) / 11),42px);align-items:center;justify-content:center;gap:clamp(16px,4vw,56px)}
@@ -347,7 +370,40 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
   .legend .mpin{width:13px;height:13px}
 }
 
-/* ---------- 13. Kopfzeile auf schmalen Geräten ---------- */
+/* ---------- 14. Punkte zählen ---------- */
+/* Klassen am .field: dots (immer), res (Ergebnisansicht). Der SVG-Layer zeichnet die Punkte (.pt), "hidden" blendet sie aus. */
+.dots svg{position:absolute;inset:0;width:100%;height:100%;transition:opacity .25s}
+.dots svg.hidden{opacity:0}
+.dots .pt{fill:var(--ink)}
+.dots .tag.top{max-width:calc(100% - 150px);white-space:normal;line-height:1.3;border-radius:20px}
+/* Eingabe: links die große Zahl, rechts der Ziffernblock (Hochformat: untereinander). Es gibt bewusst KEIN Eingabefeld,
+   damit nie die Bildschirmtastatur erscheint. */
+.dots .entry{position:absolute;inset:calc(var(--pad) + 44px) var(--pad) var(--pad);display:flex;align-items:center;justify-content:center;gap:clamp(24px,6vw,72px)}
+.dots .val{font-size:clamp(72px,14vw,160px);color:var(--accent)}
+.dots .val.empty{color:var(--dim)}
+.dots .keypad{display:grid;grid-template-columns:repeat(3,minmax(64px,92px));gap:10px}
+.dots .key{min-height:58px;padding:0;font-size:20px}
+.dots .key.ghost{font-size:13px}                                 /* Beschriftung "Löschen" */
+.dots .key:disabled{opacity:.4;pointer-events:none}
+@media (orientation:portrait){.dots .entry{flex-direction:column;gap:20px}}
+@media (max-height:480px){
+  .dots .entry{inset:calc(var(--pad) + 36px) var(--pad) var(--pad)}
+  .dots .key{min-height:44px}.dots .val{font-size:72px}.dots .keypad{gap:8px}
+}
+
+/* ---------- 15. Ballflug ---------- */
+/* Ein SVG-Layer füllt das .field (Koordinaten = Pixel des Feldes beim Rundenstart). Er nimmt auch die Tipps entgegen. */
+.ball svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.ball .ground{stroke:var(--line);stroke-width:2}
+.ball .ballc{fill:var(--ink)}
+.ball .ballc.landed{fill:var(--accent)}                          /* tatsächliche Landestelle */
+.ball .pale{fill:var(--ink);fill-opacity:.45}                    /* blasser Ball = dein Tipp */
+.ball .guide{stroke:var(--dim);stroke-width:1;stroke-dasharray:4 6;opacity:.5}
+.ball .traj{fill:none;stroke:var(--dim);stroke-width:2;stroke-dasharray:3 7;stroke-linecap:round}
+.ball .dev{stroke:var(--bad);stroke-width:3;stroke-linecap:round}   /* Abstand zwischen Tipp und Landestelle */
+.ball .tag.top{max-width:calc(100% - 2 * var(--pad));white-space:normal;line-height:1.3;border-radius:20px}
+
+/* ---------- 16. Kopfzeile auf schmalen Geräten ---------- */
 .bar .btn{flex:none}                                              /* Zurück-Button schrumpft nie */
 .bar h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* lange Titel werden gekürzt */
 @media (max-width:560px){
@@ -355,7 +411,7 @@ body{height:100%;color:var(--ink);font:400 16px/1.5 var(--mono);-webkit-font-smo
   .bar .best{font-size:12px;gap:8px}.bar .best .num{font-size:22px}
 }
 
-/* ---------- 14. Reduzierte Bewegung (Systemeinstellung) ---------- */
+/* ---------- 17. Reduzierte Bewegung (Systemeinstellung) ---------- */
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -488,6 +544,57 @@ function slider(label, aria, max, onInput, min = 0) {
   return { el: sl, track: tr, thumb: th, set, get: () => v };
 }
 
+/** Baut ein SVG-Element (braucht den SVG-Namensraum): svgEl('circle', { cx: 5, cy: 5, r: 2, class: 'dot' }). */
+function svgEl(tag, attrs) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
+}
+
+/**
+ * Ergebnisleiste einer Runde (für Rundenspiele). Blendet am unteren Rand des Feldes eine Leiste mit großen Werten
+ * und einem Weiter-Button ein und setzt die Klasse "res" am Feld (CSS blendet dann die große Zahl oben rechts aus).
+ *   field      das .field-Element des Spiels
+ *   stats      Array von { k: Beschriftung, v: Wert, hero?: true (Akzentfarbe), of?: '/100' (kleiner Zusatz) }
+ *   nextLabel  Text des Buttons (z. B. "Weiter" oder "Ergebnis")
+ *   onNext     Funktion, die beim Klick auf den Button aufgerufen wird
+ */
+function roundPanel(field, stats, nextLabel, onNext) {
+  const box = h('div', 'stats');
+  stats.forEach(s => {
+    const st = h('div', 'stat' + (s.hero ? ' hero' : '')), val = h('div', 'v num', String(s.v));
+    if (s.of) val.append(h('small', null, s.of));
+    st.append(h('div', 'k', s.k), val); box.append(st);
+  });
+  const next = h('button', 'btn primary', nextLabel); next.onclick = onNext;
+  const panel = h('div', 'rpanel'); panel.append(box, next);
+  field.classList.add('res'); field.append(panel); next.focus({ preventScroll: true });
+  return panel;
+}
+
+/**
+ * Gesamtergebnis eines Rundenspiels. Ersetzt den Inhalt von stage durch: Summe groß ("212/500"), darunter eine Kachel
+ * pro Runde mit erreichten Punkten ("76/100") und Fortschrittsbalken, unten "Neuer Bestwert" (optional) und "Nochmal".
+ *   o = { total: Summe, max: mögliche Summe, results: [{ p: Punkte 0-100, label: Kurzname }], isNew: Bool, onAgain: Funktion }
+ */
+function finalBoard(stage, o) {
+  stage.replaceChildren();
+  const field = h('div', 'field final'), bg = h('div', 'layer'), box = h('div', 'final-box'), act = h('div', 'actions');
+  const tot = h('div', 'total num', String(o.total)); tot.append(h('small', null, '/' + o.max));
+  const tiles = h('div', 'tiles'), fills = [];
+  o.results.forEach((r, i) => {
+    const tile = h('div', 'tile'), val = h('div', 'tv num', String(r.p)), meter = h('div', 'meter'), fill = h('i');
+    val.append(h('small', null, '/100')); fill.dataset.w = r.p; meter.append(fill); fills.push(fill);
+    tile.append(h('div', 'tn', (i + 1) + ' · ' + r.label), val, meter); tiles.append(tile);
+  });
+  box.append(h('div', 'final-label', 'Gesamtergebnis'), tot, tiles);
+  if (o.isNew) act.append(h('span', 'note chip', 'Neuer Bestwert'));
+  const again = h('button', 'btn', 'Nochmal'); again.onclick = o.onAgain; act.append(again);
+  field.append(bg, box, act); stage.append(field); again.focus({ preventScroll: true });
+  requestAnimationFrame(() => requestAnimationFrame(() => fills.forEach(f => { f.style.width = f.dataset.w + '%'; })));   // Balken wachsen lassen
+  return field;
+}
+
 /* =====================================================================================
    C) SPIEL-REGISTRY
    -------------------------------------------------------------------------------------
@@ -516,8 +623,9 @@ const GAMES = [];
    ===================================================================================== */
 /* ---------- Spiel 1: Color Picker (Registry-ID "color-picker") ----------
    ABLAUF: round() zeigt 5 Sekunden eine Zufallsfarbe mit Countdown -> mix() lässt den Spieler die Farbe mit
-   drei vertikalen HSL-Slidern (Hue, Saturation, Lightness) nachmischen -> result() vergleicht beide Farben
-   nebeneinander, zählt den Score 3 Sekunden lang hoch (Ease-out) und zeigt "Nochmal".
+   drei vertikalen HSL-Slidern (Hue, Saturation, Lightness) nachmischen -> result() lässt die eigene Farbe stehen,
+   fährt die Originalfarbe von rechts herein, zeigt beide HSL-Werte, zählt den Score 3 Sekunden lang hoch
+   (Ease-out) und zeigt "Nochmal".
    WERTUNG: colorScore() (siehe Hilfsfunktionen): 60 % Farbton, 20 % Sättigung, 20 % Helligkeit, Score 0-100.
    SPEICHER: Score-ID "color-picker" (höher = besser). Es gibt keine feste Rundenzahl. */
 GAMES.push((() => {
@@ -572,16 +680,29 @@ GAMES.push((() => {
           go.onclick = () => result(cur.slice());
         }
 
-        /** Phase 3: Original (links) und eigene Farbe (rechts) vergleichen, Score hochzählen. */
+        /**
+         * Phase 3: Die EIGENE Farbe bleibt als Fläche stehen, die ORIGINALFARBE fährt von rechts herein (am Ende:
+         * links = deine Farbe, rechts = Original). Unten steht je Farbe ein Kasten mit Name und HSL-Werten
+         * (H = Farbton in Grad, S = Sättigung, L = Helligkeit in Prozent, als ganze Zahlen), damit man den Unterschied
+         * nachvollziehen kann. Der Score zählt dabei 3 Sekunden hoch.
+         */
         function result(mine) {
           stage.replaceChildren();
           const final = colorScore(target, mine);
-          const f = h('div', 'field compare'), a = h('div', 'layer'), m = h('div', 'layer mine'), sc = h('div', 'corner num', '0');
-          a.style.background = hsl(...target); m.style.background = hsl(...mine); sc.style.color = inkOn(mine);
-          const t1 = h('div', 'tag chip', 'Original'), t2 = h('div', 'tag chip', 'Deine Farbe');
-          t1.style.left = 'var(--pad)'; t2.style.left = 'calc(50% + var(--pad))';
-          const act = h('div', 'actions'); f.append(a, m, t1, t2, sc, act); stage.append(f);
-          requestAnimationFrame(() => requestAnimationFrame(() => f.classList.add('go')));   // löst die Aufdeck-Animation aus
+          const f = h('div', 'field compare'), m = h('div', 'layer'), o = h('div', 'layer orig'), sc = h('div', 'corner num', '0');
+          m.style.background = hsl(...mine); o.style.background = hsl(...target);
+          /* Die Zahl oben rechts liegt zuerst auf deiner Farbe, nach dem Hereinfahren auf dem Original (Textfarbe passend wählen). */
+          sc.style.color = inkOn(mine); timers.push(setTimeout(() => { sc.style.color = inkOn(target); }, 1100));
+          /** Infokasten unten: Name der Farbe und ihre HSL-Werte. left = horizontale Position. */
+          const info = (name, c, left) => {
+            const d = h('div', 'info'), vals = h('div', 'vals');
+            d.style.left = left; d.append(h('b', null, name));
+            ['H', 'S', 'L'].forEach((k, i) => vals.append(h('span', null, k + ' ' + c[i])));
+            d.append(vals); return d;
+          };
+          const act = h('div', 'actions');
+          f.append(m, o, info('Deine Farbe', mine, 'var(--pad)'), info('Original', target, 'calc(50% + var(--pad))'), sc, act); stage.append(f);
+          requestAnimationFrame(() => requestAnimationFrame(() => f.classList.add('go')));   // löst das Hereinfahren aus
           const t0 = performance.now(), D = 3000;                // 3 Sekunden hochzählen, Ease-out (kubisch)
           const step = now => {
             const p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3);
@@ -815,22 +936,29 @@ GAMES.push((() => {
 })());
 
 /* ---------- Spiel 4: Schätzspiel (Registry-ID und Score-ID "estimate") ----------
-   REGELN: 5 Runden mit Schätzaufgaben (Winkel, Kreisanteil, Länge; jeder Typ kommt mindestens einmal vor, die
-   Reihenfolge ist gemischt). Eingabe über einen vertikalen Slider links; rechts steht die Grafik, oben rechts der
-   aktuell eingestellte Wert. "Abschicken" zeigt eine Ergebnisleiste (Dein Tipp, Richtig, Punkte x/100), "Weiter"
-   geht zur nächsten Runde, am Ende folgt das Gesamtergebnis (Summe/500 und eine Kachel pro Runde).
-   SLIDER-WERTEBEREICH: Die Länge des Sliders bleibt gleich, aber sein Wertebereich [min, max] wird pro Aufgabe
-   eng um den richtigen Wert gelegt (makeRange). So kann man genauer einstellen. Damit man nicht schummeln kann,
+   REGELN: 5 Runden mit gemischten Aufgaben aus 4 Typen (jeder Typ kommt mindestens einmal vor, ein Typ doppelt):
+     1) Winkel schätzen   2) Kreisanteil schätzen   3) Länge schätzen   4) Winkel bauen
+   Bei 1-3 stellt der Spieler seinen Schätzwert mit dem vertikalen Slider links ein; oben rechts steht der aktuell
+   eingestellte Wert (Winkel mit Gradzeichen). Bei 4 ("Winkel bauen") steht der ZIEL-Winkel (5-355 Grad) als große Zahl
+   oben rechts. Ein Stab ist fest, den anderen dreht der Spieler per Ziehen um den Drehpunkt. Gemessen wird im
+   Uhrzeigersinn vom festen zum beweglichen Stab (ein Kreisausschnitt zeigt das). Der aktuell gebaute Wert wird
+   absichtlich NICHT angezeigt, sonst wäre es trivial. Nach dem Abschicken erscheint der Zielstab gestrichelt.
+   "Abschicken" zeigt die Ergebnisleiste (roundPanel), "Weiter" die nächste Runde, am Ende das Gesamtergebnis (finalBoard).
+   SLIDER-WERTEBEREICH (nur Typen 1-3): Die Länge des Sliders bleibt gleich, aber sein Wertebereich [min, max] wird pro
+   Aufgabe eng um den richtigen Wert gelegt (makeRange). So kann man genauer einstellen. Damit man nicht schummeln kann,
    liegt der richtige Wert NIE in der Mitte des Bereichs (relative Position 5-38 % oder 62-95 %).
    Breiten: Winkel 75, Kreisanteil 60, Länge 75 % des Sollwerts (mindestens 30); Toleranz/Breite ist überall 0,2.
-   WERTUNG pro Runde (0-100): 100 * e^(-(Fehler/Toleranz)^1.5); Toleranz: Winkel 15 (Grad), Kreisanteil 12 (Prozentpunkte),
-   Länge 15 % (Fehler relativ zum Sollwert). Score = Summe der 5 Runden (max. 500). Score-ID "estimate" (höher = besser).
+   WERTUNG pro Runde (0-100): 100 * e^(-(Fehler/Toleranz)^1.5). Toleranz: Winkel schätzen 15 (Grad), Kreisanteil 12
+   (Prozentpunkte), Länge 15 % (Fehler relativ zum Sollwert), Winkel bauen 15 (Grad, kürzester Abstand auf dem Kreis,
+   also 355 und 5 Grad sind nur 10 Grad auseinander). Teilbewertung beim Bauen ist stetig: 5 Grad daneben = 83,
+   10 Grad = 58, 20 Grad = 21 Punkte. Score = Summe der 5 Runden (max. 500), Score-ID "estimate" (höher = besser).
    AUFBAU: newGame() -> ask() (eine Runde) -> finish() (Gesamtergebnis). */
 GAMES.push((() => {
-  const ID = 'estimate', ROUNDS = 5, NS = 'http://www.w3.org/2000/svg';
-  const el = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };   // SVG-Element bauen
-  const pt = (cx, cy, r, deg) => [cx + r * Math.cos(deg * Math.PI / 180), cy + r * Math.sin(deg * Math.PI / 180)];   // Punkt auf Kreis
+  const ID = 'estimate', ROUNDS = 5;
+  const el = svgEl;                                                                               // Kurzform für SVG-Elemente
+  const pt = (cx, cy, r, deg) => [cx + r * Math.cos(deg * Math.PI / 180), cy + r * Math.sin(deg * Math.PI / 180)];   // Punkt auf Kreis (Grad im Uhrzeigersinn, y zeigt nach unten)
   const f1 = n => n.toFixed(2);
+  const circ = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };      // kürzester Abstand zweier Winkel auf dem Kreis
 
   /**
    * Legt den Slider-Wertebereich der Breite `width` so um `truth`, dass er in [dMin, dMax] bleibt und der Sollwert
@@ -849,13 +977,17 @@ GAMES.push((() => {
     return { min: dMin, max: dMax };
   }
 
-  /* Aufgabentypen. Jede Funktion liefert { label, prompt, min, max, truth, tol, rel, draw() }:
-     label = Kurzname für die Ergebniskachel, prompt = Aufgabentext, min/max = Slider-Bereich, truth = richtiger Wert,
-     tol = Toleranz der Wertung, rel = Fehler relativ zum Sollwert (in Prozent) statt absolut, draw() = SVG-Grafik. */
+  /* Aufgabentypen. Jede Funktion liefert ein Objekt mit:
+       label    Kurzname für die Ergebniskachel          prompt   Aufgabentext (Chip oben links)
+       truth    richtiger Wert                            tol      Toleranz der Wertung
+       rel      true = Fehler relativ zum Sollwert (in Prozent) statt absolut
+       unit     Zusatz hinter angezeigten Werten (z. B. Gradzeichen)    labels  Beschriftungen [eigener Wert, Sollwert]
+       Typen 1-3: min/max (Slider-Bereich) und draw() (liefert SVG-Gruppe).
+       Typ 4 (kind 'build'): draw(svg) baut die interaktive Grafik und liefert ein Steuerobjekt (siehe unten). */
   const TYPES = {
     angle() {                                       // Winkel zwischen zwei Strahlen, 15-165 Grad
       const a = rnd(15, 165), rot = rnd(0, 359), r = makeRange(a, 75, 0, 180);
-      return { label: 'Winkel', prompt: 'Winkel schätzen', min: r.min, max: r.max, truth: a, tol: 15, rel: false, draw() {
+      return { label: 'Winkel', prompt: 'Winkel schätzen', min: r.min, max: r.max, truth: a, tol: 15, rel: false, unit: '°', draw() {
         const g = el('g', {}), p1 = pt(50, 30, 26, rot), p2 = pt(50, 30, 26, rot + a);
         g.append(el('line', { class: 'ray', x1: 50, y1: 30, x2: f1(p1[0]), y2: f1(p1[1]) }),
                  el('line', { class: 'ray', x1: 50, y1: 30, x2: f1(p2[0]), y2: f1(p2[1]) }),
@@ -884,19 +1016,53 @@ GAMES.push((() => {
           el('line', { class: 'ln', x1: 10, y1: 42, x2: 10 + L, y2: 42 }), el('line', { class: 'ln', x1: 10, y1: 39.5, x2: 10, y2: 44.5 }), el('line', { class: 'ln', x1: 10 + L, y1: 39.5, x2: 10 + L, y2: 44.5 }));
         return g;
       } };
+    },
+    build() {                                       // Winkel bauen: Ziel 5-355 Grad, freier Stab wird gedreht
+      const a = rnd(5, 355), rot = rnd(0, 359);                     // a = Zielwinkel, rot = Richtung des festen Stabs (zufällig)
+      let start; do { start = rnd(0, 359); } while (circ(start, a) < 40);   // Startstellung des freien Stabs: mindestens 40 Grad vom Ziel weg
+      return { kind: 'build', label: 'Bauen', prompt: 'Baue den Winkel: Ziehe am freien Stab', truth: a, tol: 15, rel: false, unit: '°', labels: ['Gebaut', 'Ziel'],
+        /** Baut die Grafik in svg. Gibt zurück: get() = gebauter Winkel (ganze Grad 0-359), pointTo(x, y) = Stab zeigt zum
+            Bildschirmpunkt, showTarget(deg) = Zielstab gestrichelt einblenden. Winkel sind relativ zum festen Stab (im Uhrzeigersinn). */
+        draw(svg) {
+          const PX = 50, PY = 30, R = 26, SR = 10;                  // Drehpunkt, Stablänge, Radius des Kreisausschnitts (in SVG-Einheiten)
+          const g = el('g', {}), e0 = pt(PX, PY, R, rot);
+          const sector = el('path', { class: 'sector' }), arc = el('path', { class: 'arc' });
+          const fixed = el('line', { class: 'ray', x1: PX, y1: PY, x2: f1(e0[0]), y2: f1(e0[1]) });
+          const mov = el('line', { class: 'ray mov', x1: PX, y1: PY }), handle = el('circle', { class: 'handle', r: 3.2 });
+          const pivot = el('circle', { class: 'dot', cx: PX, cy: PY, r: 1.8 });
+          g.append(sector, arc, fixed, mov, handle, pivot); svg.append(g);
+          let cur = start;
+          /** Freien Stab auf den relativen Winkel d (Grad) stellen und Kreisausschnitt neu zeichnen. */
+          const setAngle = d => {
+            cur = ((d % 360) + 360) % 360;
+            const e = pt(PX, PY, R, rot + cur), s1 = pt(PX, PY, SR, rot), s2 = pt(PX, PY, SR, rot + cur), big = cur > 180 ? 1 : 0;
+            mov.setAttribute('x2', f1(e[0])); mov.setAttribute('y2', f1(e[1])); handle.setAttribute('cx', f1(e[0])); handle.setAttribute('cy', f1(e[1]));
+            const arcPath = `M${f1(s1[0])} ${f1(s1[1])} A${SR} ${SR} 0 ${big} 1 ${f1(s2[0])} ${f1(s2[1])}`;
+            arc.setAttribute('d', arcPath); sector.setAttribute('d', `M${PX} ${PY} L${f1(s1[0])} ${f1(s1[1])} ` + arcPath.slice(arcPath.indexOf('A')) + ' Z');
+          };
+          setAngle(start);
+          return {
+            get: () => Math.round(cur) % 360,
+            pointTo(x, y) {                                          // Bildschirmposition -> Winkel um den Drehpunkt
+              const r = pivot.getBoundingClientRect(), deg = Math.atan2(y - (r.top + r.height / 2), x - (r.left + r.width / 2)) * 180 / Math.PI;
+              setAngle(deg - rot);
+            },
+            showTarget(deg) { const e = pt(PX, PY, R, rot + deg); g.append(el('line', { class: 'tgt', x1: PX, y1: PY, x2: f1(e[0]), y2: f1(e[1]) })); }
+          };
+        } };
     }
   };
 
-  /** 5 Aufgaben: jeder Typ mindestens einmal, zwei weitere zufällig, dann mischen (Fisher-Yates). */
+  /** 5 Aufgaben: jeder der 4 Typen einmal, dazu ein zufälliger Typ, dann mischen (Fisher-Yates). */
   function makeTasks() {
-    const keys = Object.keys(TYPES), list = [...keys, keys[Math.floor(Math.random() * 3)], keys[Math.floor(Math.random() * 3)]];
+    const keys = Object.keys(TYPES), list = [...keys, keys[Math.floor(Math.random() * keys.length)]];
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
     return list.map(k => TYPES[k]());
   }
 
   return {
     id: ID, title: 'Schätzspiel', players: 1,
-    description: 'Schätze Winkel, Kreisanteile und Längen nach Augenmaß. Fünf Runden, je genauer, desto mehr Punkte.',
+    description: 'Schätze Winkel, Kreisanteile und Längen nach Augenmaß oder baue einen Winkel selbst. Fünf Runden, je genauer, desto mehr Punkte.',
     init(c, api) {
       const { bar, refreshBest } = gameBar('Schätzspiel', ID, api);
       const stage = h('div', 'stage'); c.append(bar, stage);
@@ -904,64 +1070,58 @@ GAMES.push((() => {
 
       function newGame() { tasks = makeTasks(); round = 0; total = 0; results = []; ask(); }
 
-      /** Eine Runde: Slider links, Grafik rechts. Nach "Abschicken" wird die Ergebnisleiste eingeblendet. */
+      /** Eine Runde. Typen 1-3: Slider links + Grafik rechts. Typ 4: nur die Grafik, Eingabe durch Ziehen. */
       function ask() {
         stage.replaceChildren();
-        const t = tasks[round]; let guess = t.min;
-        const field = h('div', 'field est'), fig = h('div', 'layer fig'), corner = h('div', 'corner num', String(t.min));
+        const t = tasks[round], isBuild = t.kind === 'build', u = t.unit || '';
+        let guess = isBuild ? 0 : t.min, locked = false, ctl = null;
+        const field = h('div', 'field est' + (isBuild ? ' build' : '')), fig = h('div', 'layer fig');
+        const corner = h('div', 'corner num', isBuild ? t.truth + u : t.min + u);      // Slider-Typen: aktueller Wert, Bauen: Zielwinkel
         const prompt = h('div', 'tag top chip', t.prompt), tags = h('div', 'tags'), act = h('div', 'actions');
         const go = h('button', 'btn primary', 'Abschicken');
-        const svg = el('svg', { viewBox: '0 0 100 60', 'aria-hidden': 'true' }); svg.append(t.draw()); fig.append(svg);
+        const svg = el('svg', { viewBox: '0 0 100 60', 'aria-hidden': 'true'}); fig.append(svg);
+        if (isBuild) ctl = t.draw(svg); else svg.append(t.draw());
         tags.append(h('span', 'chip', 'Runde ' + (round + 1) + ' von ' + ROUNDS)); act.append(go);
         field.append(fig, prompt, corner, tags, act);
 
-        /* Slider mit Wertebereich [t.min, t.max]; die Füllung (Akzentfarbe) folgt dem Griff. */
-        const sl = slider('Tipp', 'Schätzwert', t.max, v => {
-          guess = Math.round(v); corner.textContent = String(guess);
-          const T = sl.thumb.offsetHeight || 44;
-          sl.track.style.background = `linear-gradient(to top,var(--accent) calc(${T / 2}px + (100% - ${T}px) * ${(v - t.min) / (t.max - t.min)}),var(--bg2) 0)`;
-        }, t.min);
-        sl.thumb.style.background = 'var(--accent)';
-        const sw = h('div', 'sliders'); sw.append(sl.el);
-        stage.append(sw, field);
-        sl.set(t.min, true);
+        let sl = null;
+        if (isBuild) {
+          /* Winkel bauen: Ziehen irgendwo auf der Grafik dreht den freien Stab zum Zeiger. */
+          fig.addEventListener('pointerdown', e => { if (locked) return; fig.setPointerCapture(e.pointerId); ctl.pointTo(e.clientX, e.clientY); });
+          fig.addEventListener('pointermove', e => { if (!locked && fig.hasPointerCapture(e.pointerId)) ctl.pointTo(e.clientX, e.clientY); });
+          stage.append(field);
+        } else {
+          /* Schätzen: Slider mit Wertebereich [t.min, t.max]; die Füllung (Akzentfarbe) folgt dem Griff. */
+          sl = slider('Tipp', 'Schätzwert', t.max, v => {
+            guess = Math.round(v); corner.textContent = guess + u;
+            const T = sl.thumb.offsetHeight || 44;
+            sl.track.style.background = `linear-gradient(to top,var(--accent) calc(${T / 2}px + (100% - ${T}px) * ${(v - t.min) / (t.max - t.min)}),var(--bg2) 0)`;
+          }, t.min);
+          sl.thumb.style.background = 'var(--accent)';
+          const sw = h('div', 'sliders'); sw.append(sl.el);
+          stage.append(sw, field);
+          sl.set(t.min, true);
+        }
 
-        /* Auswertung: Fehler -> Punkte, Ergebnisleiste (Dein Tipp / Richtig / Punkte) mit Button "Weiter" bzw. "Ergebnis" */
+        /* Auswertung: Fehler -> Punkte, dann Ergebnisleiste (eigener Wert / Sollwert / Punkte) */
         go.onclick = () => {
-          const err = t.rel ? Math.abs(guess - t.truth) / t.truth * 100 : Math.abs(guess - t.truth);
+          if (locked) return; locked = true;
+          const val = isBuild ? ctl.get() : guess;
+          const err = isBuild ? circ(val, t.truth) : t.rel ? Math.abs(val - t.truth) / t.truth * 100 : Math.abs(val - t.truth);
           const p = Math.round(100 * Math.exp(-Math.pow(err / t.tol, 1.5)));
           total += p; results.push({ p, label: t.label });
-          sl.track.style.pointerEvents = 'none'; sl.track.tabIndex = -1;       // Slider sperren
-          const stat = (k, v, cls, of) => {
-            const s = h('div', 'stat' + (cls ? ' ' + cls : '')), val = h('div', 'v num', String(v));
-            if (of) val.append(h('small', null, of));
-            s.append(h('div', 'k', k), val); return s;
-          };
-          const stats = h('div', 'stats'); stats.append(stat('Dein Tipp', guess), stat('Richtig', t.truth), stat('Punkte', p, 'hero', '/100'));
-          const next = h('button', 'btn primary', round + 1 < ROUNDS ? 'Weiter' : 'Ergebnis');
-          next.onclick = () => { round++; round < ROUNDS ? ask() : finish(); };
-          const panel = h('div', 'rpanel'); panel.append(stats, next);
-          field.classList.add('res'); tags.remove(); act.remove(); field.append(panel); next.focus({ preventScroll: true });
+          if (isBuild) ctl.showTarget(t.truth); else { sl.track.style.pointerEvents = 'none'; sl.track.tabIndex = -1; }   // Eingabe sperren
+          const L = t.labels || ['Dein Tipp', 'Richtig'];
+          tags.remove(); act.remove();
+          roundPanel(field, [{ k: L[0], v: val + u }, { k: L[1], v: t.truth + u }, { k: 'Punkte', v: p, hero: true, of: '/100' }],
+            round + 1 < ROUNDS ? 'Weiter' : 'Ergebnis', () => { round++; round < ROUNDS ? ask() : finish(); });
         };
       }
 
-      /** Gesamtergebnis: Summe/500, darunter pro Runde "erreicht/100" mit Balken. Speichert den Bestwert. */
+      /** Gesamtergebnis (Summe/500 und eine Kachel pro Runde). Speichert den Bestwert. */
       function finish() {
-        stage.replaceChildren();
         const isNew = total > 0 && total > Score.getBest(ID); Score.submitScore(ID, total); refreshBest();
-        const field = h('div', 'field est final'), bg = h('div', 'layer'), box = h('div', 'final-box'), act = h('div', 'actions');
-        const tot = h('div', 'total num', String(total)); tot.append(h('small', null, '/' + ROUNDS * 100));
-        const tiles = h('div', 'tiles'), fills = [];
-        results.forEach((r, i) => {
-          const tile = h('div', 'tile'), val = h('div', 'tv num', String(r.p)), meter = h('div', 'meter'), fill = h('i');
-          val.append(h('small', null, '/100')); fill.dataset.w = r.p; meter.append(fill); fills.push(fill);
-          tile.append(h('div', 'tn', (i + 1) + ' · ' + r.label), val, meter); tiles.append(tile);
-        });
-        box.append(h('div', 'final-label', 'Gesamtergebnis'), tot, tiles);
-        if (isNew) act.append(h('span', 'note chip', 'Neuer Bestwert'));
-        const again = h('button', 'btn', 'Nochmal'); again.onclick = newGame; act.append(again);
-        field.append(bg, box, act); stage.append(field); again.focus({ preventScroll: true });
-        requestAnimationFrame(() => requestAnimationFrame(() => fills.forEach(f => { f.style.width = f.dataset.w + '%'; })));   // Balken wachsen lassen
+        finalBoard(stage, { total, max: ROUNDS * 100, results, isNew, onAgain: newGame });
       }
 
       newGame();
@@ -1227,6 +1387,255 @@ GAMES.push((() => {
 
       newGame();
     }
+  };
+})());
+
+/* ---------- Spiel 7: Punkte zählen (Registry-ID und Score-ID "count-dots") ----------
+   REGELN: 5 Runden. Nach "Start" erscheinen 4 Sekunden lang zufällig verteilte Punkte (Anzahl 20 bis 100, jede Runde neu)
+   mit sichtbarem Countdown. Dann verschwinden sie, und der Spieler gibt seine Schätzung ein, wie viele Punkte er gesehen
+   hat. Die Eingabe erfolgt AUSSCHLIESSLICH über Tasten auf der Seite (Ziffernblock 0-9, "Löschen", "OK"), es gibt kein
+   Eingabefeld und die Bildschirmtastatur erscheint nie. Höchstens 3 Ziffern. Nach "OK" werden die Punkte zur Kontrolle
+   wieder eingeblendet und die Ergebnisleiste zeigt Tipp, richtige Anzahl und Punkte.
+   WERTUNG pro Runde (0-100): Fehler relativ zur richtigen Anzahl, 100 * e^(-(Fehler in %/25)^1.5).
+   Beispiele: 5 % daneben = 91, 10 % = 78, 25 % = 37, 50 % = 6 Punkte. Score = Summe der 5 Runden (max. 500).
+   SPEICHER: Score-ID "count-dots" (höher = besser).
+   AUFBAU: intro() -> newGame() -> startRound() (zeigt Punkte) -> guessPhase() (Tasten) -> roundPanel -> ... -> finish(). */
+GAMES.push((() => {
+  const ID = 'count-dots', ROUNDS = 5, SHOW_S = 4, MIN = 20, MAX = 100, TOL = 25;
+  let timers = [], iv = 0;
+  /** Stoppt Timeouts und das Countdown-Intervall. */
+  const clear = () => { timers.forEach(clearTimeout); timers = []; clearInterval(iv); };
+
+  /**
+   * Verteilt n Punkte zufällig und ohne Überlappung in einem Rechteck (x0,y0)-(x1,y1) (Pixel).
+   * Verfahren: zufällige Kandidaten, die genug Abstand d zu allen bisherigen Punkten haben. Gelingt es nicht,
+   * wird der Mindestabstand schrittweise verkleinert. Gibt { pts: [[x,y], ...], r: Radius } zurück.
+   */
+  function scatter(n, x0, y0, x1, y1) {
+    let d = Math.max(14, Math.min(26, Math.sqrt((x1 - x0) * (y1 - y0) / n) * .62));      // Mindestabstand der Mittelpunkte
+    for (let attempt = 0; attempt < 40; attempt++, d *= .92) {
+      const pts = []; let ok = true;
+      for (let i = 0; i < n && ok; i++) {
+        ok = false;
+        for (let k = 0; k < 300 && !ok; k++) {
+          const x = x0 + Math.random() * (x1 - x0), y = y0 + Math.random() * (y1 - y0);
+          if (pts.every(p => Math.hypot(p[0] - x, p[1] - y) >= d)) { pts.push([x, y]); ok = true; }
+        }
+      }
+      if (ok) return { pts, r: Math.min(8, d * .36) };                                    // Punktdurchmesser = 72 % des Abstands
+    }
+    return { pts: Array.from({ length: n }, () => [x0 + Math.random() * (x1 - x0), y0 + Math.random() * (y1 - y0)]), r: 4 };   // Notlösung
+  }
+
+  return {
+    id: ID, title: 'Punkte zählen', players: 1,
+    description: 'Vier Sekunden lang erscheinen 20 bis 100 Punkte. Schätze danach, wie viele es waren. Fünf Runden.',
+    init(c, api) {
+      const { bar, refreshBest } = gameBar('Punkte zählen', ID, api);
+      const stage = h('div', 'stage'); c.append(bar, stage);
+      let round = 0, total = 0, results = [];               // results = [{ p: Punkte, label }]
+
+      /** Erklärungsbildschirm mit "Start". */
+      function intro() {
+        clear(); stage.replaceChildren();
+        const field = h('div', 'field dots'), bg = h('div', 'layer'), msg = h('div', 'msg'), act = h('div', 'actions');
+        msg.append(h('div', 'main', 'Punkte zählen'), h('div', 'sub', SHOW_S + ' Sekunden lang erscheinen ' + MIN + ' bis ' + MAX + ' Punkte. Schätze danach, wie viele es waren. ' + ROUNDS + ' Runden.'));
+        const go = h('button', 'btn primary', 'Start'); go.onclick = newGame; act.append(go);
+        field.append(bg, msg, act); stage.append(field); go.focus({ preventScroll: true });
+      }
+
+      function newGame() { round = 0; total = 0; results = []; startRound(); }
+
+      /** Eine Runde: Punkte 4 Sekunden zeigen (mit Countdown), dann guessPhase(). */
+      function startRound() {
+        clear(); stage.replaceChildren();
+        const truth = rnd(MIN, MAX);                                   // richtige Anzahl dieser Runde
+        const field = h('div', 'field dots'), svg = svgEl('svg', { preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+        const corner = h('div', 'corner num', String(SHOW_S)), prompt = h('div', 'tag top chip');
+        const head = 'Runde ' + (round + 1) + ' von ' + ROUNDS + ' · ';       // Rundenanzeige als Präfix des Textchips
+        prompt.textContent = head + 'Merke dir die Anzahl der Punkte';
+        field.append(svg, prompt, corner); stage.append(field);
+
+        /* Fläche für die Punkte: oben Platz für Chip/Countdown, unten Platz für die Ergebnisleiste (Maße in Pixeln des Feldes).
+           Im Hochformat (schmales Feld) wird die Leiste zweizeilig und braucht mehr Platz. */
+        const W = field.clientWidth, H = field.clientHeight, small = H < 420;
+        const reserve = small ? 104 : W < 560 ? 196 : 150;                         // Platz unten für die Ergebnisleiste
+        const { pts, r } = scatter(truth, 36, (small ? 56 : 76) + 8, W - 36, H - reserve - 8);   // 8 px Rand, damit auch der Punktradius in der Fläche bleibt
+        svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+        pts.forEach(p => svg.append(svgEl('circle', { class: 'pt', cx: p[0].toFixed(1), cy: p[1].toFixed(1), r: r.toFixed(1) })));
+
+        /* Countdown 4, 3, 2, 1; danach verschwinden die Punkte */
+        const end = performance.now() + SHOW_S * 1000; let left = SHOW_S;
+        iv = setInterval(() => {
+          const l = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+          if (l !== left) { left = l; corner.textContent = String(l); }
+          if (performance.now() >= end) { clearInterval(iv); guessPhase(); }
+        }, 100);
+
+        /** Punkte ausblenden und die Eingabe per Ziffernblock anzeigen. */
+        function guessPhase() {
+          svg.classList.add('hidden'); corner.style.display = 'none';
+          prompt.textContent = head + 'Wie viele Punkte hast du gesehen?';
+          let val = '';                                                 // eingegebene Ziffern als Text (höchstens 3)
+          const entry = h('div', 'entry'), shown = h('div', 'val num empty', '–'), keys = h('div', 'keypad');
+          const ok = h('button', 'btn primary key', 'OK'); ok.type = 'button'; ok.disabled = true;
+          const upd = () => { shown.textContent = val === '' ? '–' : val; shown.classList.toggle('empty', val === ''); ok.disabled = val === ''; };
+          const press = d => { if (val === '0') val = ''; if (val.length < 3) val += d; upd(); };
+          const key = (label, fn, cls) => { const b = h('button', 'btn key' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.onclick = fn; keys.append(b); };
+          for (let d = 1; d <= 9; d++) key(String(d), () => press(d));
+          key('Löschen', () => { val = val.slice(0, -1); upd(); }, 'ghost');
+          key('0', () => press(0));
+          keys.append(ok);
+          entry.append(shown, keys); field.append(entry);
+
+          /* Auswerten: relativer Fehler -> Punkte; Punkte zur Kontrolle wieder zeigen */
+          ok.onclick = () => {
+            if (val === '') return;
+            const guess = +val, err = Math.abs(guess - truth) / truth * 100;
+            const p = Math.round(100 * Math.exp(-Math.pow(err / TOL, 1.5)));
+            total += p; results.push({ p, label: 'Runde ' + (round + 1) });
+            entry.remove(); svg.classList.remove('hidden'); prompt.textContent = head + 'So viele Punkte waren es';
+            roundPanel(field, [{ k: 'Dein Tipp', v: guess }, { k: 'Richtig', v: truth }, { k: 'Punkte', v: p, hero: true, of: '/100' }],
+              round + 1 < ROUNDS ? 'Weiter' : 'Ergebnis', () => { round++; round < ROUNDS ? startRound() : finish(); });
+          };
+        }
+      }
+
+      /** Gesamtergebnis, Bestwert speichern. */
+      function finish() {
+        const isNew = total > 0 && total > Score.getBest(ID); Score.submitScore(ID, total); refreshBest();
+        finalBoard(stage, { total, max: ROUNDS * 100, results, isNew, onAgain: newGame });
+      }
+
+      intro();
+    },
+    destroy() { clear(); }
+  };
+})());
+
+/* ---------- Spiel 8: Ballflug (Registry-ID und Score-ID "ball-parabola") ----------
+   REGELN: 5 Runden. Ein Ball (Punkt) startet links am Boden und fliegt eine Parabel (gleichmäßige Geschwindigkeit nach
+   rechts, physikalischer Bogen). Nach 3/5 des Weges (60 % der Flugstrecke und Flugzeit) verschwindet er. Der Spieler tippt
+   (oder zieht) dann auf die Stelle am Boden, an der er den Ball landen sieht; dort erscheint ein BLASSER Ball mit einer
+   Hilfslinie. "Abschicken" bestätigt. Danach fliegt der Ball weiter, die ganze Flugbahn wird gestrichelt gezeigt und die
+   tatsächliche Landestelle (Akzentfarbe) mit dem Abstand zum Tipp (rote Linie).
+   Nur die waagerechte Position zählt (der Ball landet immer auf dem Boden); getippt werden darf überall im Feld.
+   FLUGBAHN: Startpunkt links am Boden, Flugweite R und Scheitelhöhe werden jede Runde zufällig gewürfelt (die Bahn ist nie
+   steiler als Scheitelhöhe = 65 % von R und passt immer in die Fläche).
+   WERTUNG pro Runde (0-100): Abweichung relativ zur Flugweite R (Abstand Startpunkt zu Landestelle), damit nahe und
+   weite Würfe gleich fair sind: 100 * e^(-(Abweichung/R / 0,15)^1.5). Beispiele: 2 % von R daneben = 94, 5 % = 83,
+   10 % = 58, 20 % = 21 Punkte. Score = Summe der 5 Runden (max. 500).
+   SPEICHER: Score-ID "ball-parabola" (höher = besser). Koordinaten sind Pixel des Feldes beim Rundenstart (SVG-Layer).
+   AUFBAU: intro() -> newGame() -> startRound() (Flug) -> guessPhase() (Tipp) -> Auflösung -> roundPanel -> ... -> finish(). */
+GAMES.push((() => {
+  const ID = 'ball-parabola', ROUNDS = 5, FLIGHT = 3000, PRE = 600, VANISH = .6, TOL = .15;   // FLIGHT = ganze Flugzeit in ms, PRE = Pause vor dem Start
+  let timers = [], raf = 0;
+  /** Stoppt Timeouts und Animationen. */
+  const clear = () => { timers.forEach(clearTimeout); timers = []; cancelAnimationFrame(raf); };
+
+  return {
+    id: ID, title: 'Ballflug', players: 1,
+    description: 'Ein Ball fliegt eine Parabel und verschwindet nach drei Fünfteln des Weges. Tippe auf die Stelle, an der er landet.',
+    init(c, api) {
+      const { bar, refreshBest } = gameBar('Ballflug', ID, api);
+      const stage = h('div', 'stage'); c.append(bar, stage);
+      let round = 0, total = 0, results = [];
+
+      /** Erklärungsbildschirm mit "Start". */
+      function intro() {
+        clear(); stage.replaceChildren();
+        const field = h('div', 'field ball'), bg = h('div', 'layer'), msg = h('div', 'msg'), act = h('div', 'actions');
+        msg.append(h('div', 'main', 'Ballflug'), h('div', 'sub', 'Ein Ball fliegt einen Bogen und verschwindet nach drei Fünfteln des Weges. Tippe dorthin, wo er landet. ' + ROUNDS + ' Runden.'));
+        const go = h('button', 'btn primary', 'Start'); go.onclick = newGame; act.append(go);
+        field.append(bg, msg, act); stage.append(field); go.focus({ preventScroll: true });
+      }
+
+      function newGame() { round = 0; total = 0; results = []; startRound(); }
+
+      /** Eine Runde: Flugbahn würfeln, Ball fliegen lassen, nach 3/5 ausblenden, dann guessPhase(). */
+      function startRound() {
+        clear(); stage.replaceChildren();
+        const field = h('div', 'field ball'), svg = svgEl('svg', { preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+        const prompt = h('div', 'tag top chip'), head = 'Runde ' + (round + 1) + ' von ' + ROUNDS + ' · ';
+        prompt.textContent = head + 'Beobachte den Ball';
+        field.append(svg, prompt); stage.append(field);
+
+        /* Geometrie in Pixeln des Feldes: Bodenlinie mit Platz für die Ergebnisleiste darunter, Startpunkt links am Boden */
+        const W = field.clientWidth, H = field.clientHeight, small = H < 420, rad = small ? 7 : 9;
+        const groundY = H - (small ? 100 : W < 560 ? 196 : 150), topY = small ? 52 : 70, availH = groundY - topY;   // unten Platz für die (im Hochformat zweizeilige) Ergebnisleiste
+        const xs = W * (.07 + Math.random() * .11);                              // Startpunkt (x)
+        const maxR = W * .93 - xs;                                               // größtmögliche Flugweite
+        /* Erst die Scheitelhöhe würfeln (30-100 % des Möglichen, nie höher als die Fläche und nie steiler als 65 % von R),
+           dann die Flugweite R (mindestens so groß, dass die Bahn nicht zu steil wird, und mindestens halbe Strecke). */
+        const peakMax = Math.min(availH - 2 * rad - 4, maxR * .65), peak = peakMax * (.3 + Math.random() * .7);
+        const minR = Math.min(maxR, Math.max(peak / .65, maxR * .5)), R = minR + Math.random() * (maxR - minR);
+        const baseY = groundY - rad;                                             // Mittelpunkt eines Balls, der auf dem Boden liegt
+        /** Ballmittelpunkt bei Bruchteil s (0-1) der Flugstrecke. Parabel: Höhe = 4 * peak * s * (1 - s). */
+        const pos = s => [xs + R * s, baseY - 4 * peak * s * (1 - s)];
+        const xl = xs + R;                                                       // x der tatsächlichen Landestelle
+        svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+        svg.append(svgEl('line', { class: 'ground', x1: 0, y1: groundY, x2: W, y2: groundY }));
+        const ball = svgEl('circle', { class: 'ballc', r: rad, cx: pos(0)[0], cy: pos(0)[1] }); svg.append(ball);
+
+        /* Flug: nach einer kurzen Pause gleichmäßig nach rechts; bei s = 3/5 verschwindet der Ball */
+        let t0 = 0;
+        const fly = now => {
+          if (!t0) t0 = now + PRE;
+          const s = Math.max(0, (now - t0) / FLIGHT);
+          if (s >= VANISH) { ball.style.display = 'none'; return guessPhase(); }
+          const p = pos(s); ball.setAttribute('cx', p[0].toFixed(1)); ball.setAttribute('cy', p[1].toFixed(1));
+          raf = requestAnimationFrame(fly);
+        };
+        raf = requestAnimationFrame(fly);
+
+        /** Tipp-Phase: Tippen oder Ziehen setzt den blassen Ball; "Abschicken" löst auf. */
+        function guessPhase() {
+          prompt.textContent = head + 'Tippe dorthin, wo der Ball landet';
+          let tapX = null, locked = false;
+          const pale = svgEl('circle', { class: 'pale', r: rad, cy: baseY }), guide = svgEl('line', { class: 'guide', y1: groundY, y2: topY });
+          pale.style.display = 'none'; guide.style.display = 'none'; svg.append(guide, pale);
+          const act = h('div', 'actions'), go = h('button', 'btn primary', 'Abschicken'); act.append(go); go.hidden = true; field.append(act);
+          /** Zeigerposition -> x im Koordinatensystem des Feldes, blassen Ball setzen. */
+          const setX = e => {
+            const r = svg.getBoundingClientRect(); tapX = Math.max(0, Math.min(W, (e.clientX - r.left) / r.width * W));
+            pale.setAttribute('cx', tapX.toFixed(1)); guide.setAttribute('x1', tapX.toFixed(1)); guide.setAttribute('x2', tapX.toFixed(1));
+            pale.style.display = ''; guide.style.display = ''; go.hidden = false;
+          };
+          svg.addEventListener('pointerdown', e => { if (locked) return; svg.setPointerCapture(e.pointerId); setX(e); });
+          svg.addEventListener('pointermove', e => { if (!locked && svg.hasPointerCapture(e.pointerId)) setX(e); });
+
+          go.onclick = () => {
+            if (locked || tapX === null) return; locked = true; act.remove(); guide.remove();
+            const rel = Math.abs(tapX - xl) / R, p = Math.round(100 * Math.exp(-Math.pow(rel / TOL, 1.5)));
+            total += p; results.push({ p, label: 'Runde ' + (round + 1) });
+            prompt.textContent = head + 'So wäre der Ball gelandet';
+            /* Auflösung: ganze Flugbahn gestrichelt, Abstandslinie, Ball fliegt von 3/5 bis zur Landung */
+            let d = ''; for (let i = 0; i <= 48; i++) { const q = pos(i / 48); d += (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1); }
+            svg.insertBefore(svgEl('path', { class: 'traj', d }), ball);
+            svg.insertBefore(svgEl('line', { class: 'dev', x1: tapX.toFixed(1), y1: groundY + 14, x2: xl.toFixed(1), y2: groundY + 14 }), ball);
+            ball.style.display = ''; ball.classList.add('landed');
+            const t1 = performance.now();
+            const land = now => {
+              const s = Math.min(1, VANISH + (now - t1) / FLIGHT), q = pos(s);
+              ball.setAttribute('cx', q[0].toFixed(1)); ball.setAttribute('cy', q[1].toFixed(1));
+              if (s < 1) raf = requestAnimationFrame(land);
+              else roundPanel(field, [{ k: 'Abweichung', v: Math.round(rel * 100) + '%' }, { k: 'Punkte', v: p, hero: true, of: '/100' }],
+                round + 1 < ROUNDS ? 'Weiter' : 'Ergebnis', () => { round++; round < ROUNDS ? startRound() : finish(); });
+            };
+            raf = requestAnimationFrame(land);
+          };
+        }
+      }
+
+      /** Gesamtergebnis, Bestwert speichern. */
+      function finish() {
+        const isNew = total > 0 && total > Score.getBest(ID); Score.submitScore(ID, total); refreshBest();
+        finalBoard(stage, { total, max: ROUNDS * 100, results, isNew, onAgain: newGame });
+      }
+
+      intro();
+    },
+    destroy() { clear(); }
   };
 })());
 
